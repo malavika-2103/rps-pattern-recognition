@@ -1,0 +1,9 @@
+# Virtual environment (big, and anyone can recreate it)
+.venv/
+
+# Python cache files
+__pycache__/
+*.pyc
+
+# The dataset is ~219 MB, too big for GitHub
+dataset/
