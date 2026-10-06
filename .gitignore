@@ -7,3 +7,5 @@ __pycache__/
 
 # The dataset is ~219 MB, too big for GitHub
 dataset/
+
+captures/

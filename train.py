@@ -1,7 +1,7 @@
 import os
+import pickle
 import cv2
 import numpy as np
-import pickle
 from sklearn.decomposition import PCA
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.metrics import confusion_matrix, classification_report
@@ -19,7 +19,6 @@ def preprocess_image(image):
     # 3. Flatten: 64 x 64 grid becomes one list of 4096 numbers
     flat = small.flatten().astype(np.float32)
     # 4. Standardize THIS image: average becomes 0, spread becomes 1
-    #    (the tiny 1e-8 avoids dividing by zero on a completely flat image)
     standardized = (flat - flat.mean()) / (flat.std() + 1e-8)
     return standardized
 
@@ -39,43 +38,61 @@ def load_dataset(split_name):
     return np.array(features), np.array(labels)
 
 
+def train_model(X, y):
+    # PCA learns from the training data, then KNN is trained on the PCA output
+    pca = PCA(n_components=50)
+    X_pca = pca.fit_transform(X)
+    knn = KNeighborsClassifier(n_neighbors=3, metric="euclidean")
+    knn.fit(X_pca, y)
+    return pca, knn
+
+
+def accuracy_of(pca, knn, X, y):
+    predictions = knn.predict(pca.transform(X))
+    return np.mean(predictions == y)
+
+
 print("Loading images...")
-X_train, y_train = load_dataset("rps")
-X_test, y_test = load_dataset("rps-test-set")
+X_public_train, y_public_train = load_dataset("rps")
+X_public_test, y_public_test = load_dataset("rps-test-set")
+X_web_train, y_web_train = load_dataset("webcam-train")
+X_web_test, y_web_test = load_dataset("webcam-test")
 
-print("X_train shape:", X_train.shape)
-print("X_test shape:", X_test.shape)
-print("First training image: mean =", X_train[0].mean(), " std =", X_train[0].std())
+print("Public train:", X_public_train.shape[0], " Public test:", X_public_test.shape[0])
+print("Webcam train:", X_web_train.shape[0], " Webcam test:", X_web_test.shape[0])
 
-# ---- PCA ----
-# Learn PCA from the TRAINING data only
-pca = PCA(n_components=50)
-X_train_pca = pca.fit_transform(X_train)
-# Apply the SAME learned PCA to the test data (no re-learning)
-X_test_pca = pca.transform(X_test)
+# Public images + my own webcam images, stacked into one training set
+X_combined = np.vstack([X_public_train, X_web_train])
+y_combined = np.concatenate([y_public_train, y_web_train])
 
-print("X_train after PCA:", X_train_pca.shape)
-print("Variance kept by 50 components:", pca.explained_variance_ratio_.sum())
+setups = [
+    ("Public only", X_public_train, y_public_train),
+    ("Webcam only", X_web_train, y_web_train),
+    ("Public + webcam", X_combined, y_combined),
+]
 
-# ---- KNN ----
-knn = KNeighborsClassifier(n_neighbors=3, metric="euclidean")
-knn.fit(X_train_pca, y_train)
-y_pred = knn.predict(X_test_pca)
-
-# ---- Evaluation ----
-accuracy = np.mean(y_pred == y_test)
 print()
-print("Accuracy:", accuracy)
+print("Setup               Public test    Webcam test")
+for name, X, y in setups:
+    pca, knn = train_model(X, y)
+    public_acc = accuracy_of(pca, knn, X_public_test, y_public_test)
+    webcam_acc = accuracy_of(pca, knn, X_web_test, y_web_test)
+    print(name.ljust(18), format(public_acc, ".3f").rjust(10), format(webcam_acc, ".3f").rjust(14))
+
+# ---- Final model: public + webcam, with the full report on the webcam test set ----
+pca, knn = train_model(X_combined, y_combined)
+y_pred = knn.predict(pca.transform(X_web_test))
+
 print()
+print("Final model (public + webcam), evaluated on the WEBCAM test set")
 print("Confusion matrix (rows = true class, columns = predicted class):")
 print("Order: rock, paper, scissors")
-print(confusion_matrix(y_test, y_pred))
+print(confusion_matrix(y_web_test, y_pred))
 print()
-print(classification_report(y_test, y_pred, target_names=CLASS_NAMES))
+print(classification_report(y_web_test, y_pred, target_names=CLASS_NAMES))
 
 # ---- Save the model so game.py can use it ----
 with open("model.pkl", "wb") as file:
     pickle.dump({"pca": pca, "knn": knn}, file)
 
-print()
 print("Saved PCA + KNN to model.pkl")
